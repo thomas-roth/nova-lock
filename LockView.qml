@@ -15,6 +15,12 @@ Item {
   property string backgroundPath: ""
   property string videoPosterPath: ""
   property int backgroundVersion: 0
+  // Query name for the cache-bust: "v" shares the desktop background's cache
+  // entry, "lockv" keeps lock-only loads apart from it.
+  property string backgroundVersionPrefix: "v"
+  // Decode size in physical pixels, from the lock service. Zero means the
+  // lock's own size.
+  property size wallpaperDecodeSize: Qt.size(0, 0)
   property bool fingerprintConfigured: false
   property bool fingerprintUnavailable: false
   property bool authenticatingPassword: false
@@ -47,13 +53,16 @@ Item {
   signal clearFailureRequested()
   signal wakeRequested()
 
-  // Cache-busts the lock background by appending `?v=`. Adding a query string
-  // keeps Image's loader happy while forcing a reload when the background
-  // changes mid-session.
+  // Cache-busts the lock background with `?<prefix>=<version>`, so a file
+  // replaced behind an unchanged path reloads. The URL matches the one the
+  // desktop background and the lock service preload use, so the image cache
+  // can serve the decoded wallpaper on the first frame.
   function fileUrl(path) {
     if (!path) return ""
     var encoded = String(path).split("/").map(encodeURIComponent).join("/")
-    return "file://" + encoded + "?v=" + backgroundVersion
+    var bust = backgroundVersion || backgroundVersionPrefix !== "v"
+      ? "?" + backgroundVersionPrefix + "=" + backgroundVersion : ""
+    return "file://" + encoded + bust
   }
 
   function forcePasswordFocus() {
@@ -99,12 +108,17 @@ Item {
     Image {
       id: wallpaper
       anchors.fill: parent
-      source: root.loadBackground ? root.fileUrl(root.backgroundPath) : ""
+      readonly property size decodeSize: root.wallpaperDecodeSize.width > 0 && root.wallpaperDecodeSize.height > 0
+        ? root.wallpaperDecodeSize
+        : Qt.size(width, height)
+      // Wait until sized: an unsized request decodes the file at its native
+      // resolution, then again once sized.
+      source: root.loadBackground && decodeSize.width > 0 ? root.fileUrl(root.backgroundPath) : ""
       fillMode: Image.PreserveAspectCrop
       asynchronous: true
-      cache: false
-      sourceSize.width: width
-      sourceSize.height: height
+      cache: true
+      sourceSize.width: decodeSize.width
+      sourceSize.height: decodeSize.height
     }
 
     MultiEffect {
